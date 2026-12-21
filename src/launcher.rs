@@ -14,6 +14,7 @@ use crate::auth::AuthProfile;
 use crate::config::{
     assets_dir, game_dir, libraries_dir, versions_dir, LAUNCHER_NAME, LAUNCHER_VERSION,
 };
+use crate::fabric::FabricProfile;
 
 pub const MANIFEST_URL: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 const ASSET_URL: &str = "https://resources.download.minecraft.net/";
@@ -447,6 +448,8 @@ pub fn build_launch_args(
     version_id: &str,
     auth: &AuthProfile,
     ram_mb: u32,
+    fabric: Option<&FabricProfile>,
+    max_fps_jvm: bool,
 ) -> Result<Vec<String>, String> {
     let sep = if cfg!(windows) { ";" } else { ":" };
     let vj = &installed.version_json;
@@ -459,10 +462,19 @@ pub fn build_launch_args(
         .and_then(|v| v.as_str())
         .unwrap_or("legacy");
     let version_type = vj.get("type").and_then(|v| v.as_str()).unwrap_or("release");
-    let main_class = vj
-        .get("mainClass")
-        .and_then(|v| v.as_str())
+    let main_class = fabric
+        .map(|f| f.main_class.as_str())
+        .or_else(|| vj.get("mainClass").and_then(|v| v.as_str()))
         .ok_or("Missing mainClass in version JSON")?;
+
+    let mut full_classpath = installed.classpath.clone();
+    if let Some(fab) = fabric {
+        for lib in &fab.libraries {
+            if !full_classpath.contains(lib) {
+                full_classpath.push(lib.clone());
+            }
+        }
+    }
 
     let mut subs = HashMap::new();
     subs.insert("auth_player_name", auth.name.clone());
@@ -485,7 +497,7 @@ pub fn build_launch_args(
     );
     subs.insert("launcher_name", LAUNCHER_NAME.to_string());
     subs.insert("launcher_version", LAUNCHER_VERSION.to_string());
-    subs.insert("classpath", installed.classpath.join(sep));
+    subs.insert("classpath", full_classpath.join(sep));
     subs.insert("library_directory", lib_dir.to_string_lossy().to_string());
     subs.insert("classpath_separator", sep.to_string());
 
@@ -539,7 +551,7 @@ pub fn build_launch_args(
         let jvm = vec![
             format!("-Djava.library.path={}", installed.natives_dir.display()),
             "-cp".to_string(),
-            installed.classpath.join(sep),
+            full_classpath.join(sep),
         ];
         let game = mc_args.split_whitespace().map(sub).collect();
         (jvm, game)
@@ -548,8 +560,42 @@ pub fn build_launch_args(
     let mut cmd = Vec::new();
     cmd.push(format!("-Xmx{ram_mb}M"));
     cmd.push(format!("-Xms{}M", ram_mb.min(512)));
+    if max_fps_jvm {
+        for flag in [
+            "-XX:+UseG1GC",
+            "-XX:+ParallelRefProcEnabled",
+            "-XX:MaxGCPauseMillis=200",
+            "-XX:+UnlockExperimentalVMOptions",
+            "-XX:+DisableExplicitGC",
+            "-XX:+AlwaysPreTouch",
+            "-XX:G1NewSizePercent=30",
+            "-XX:G1MaxNewSizePercent=40",
+            "-XX:G1HeapRegionSize=8M",
+            "-XX:G1ReservePercent=20",
+            "-XX:G1HeapWastePercent=5",
+            "-XX:G1MixedGCCountTarget=4",
+            "-XX:InitiatingHeapOccupancyPercent=15",
+            "-XX:G1MixedGCLiveThresholdPercent=90",
+            "-XX:G1RSetUpdatingPauseTimePercent=5",
+            "-XX:SurvivorRatio=32",
+            "-XX:+PerfDisableSharedMem",
+            "-XX:MaxTenuringThreshold=1",
+        ] {
+            cmd.push(flag.to_string());
+        }
+    }
     cmd.extend(jvm_args);
+    if let Some(fab) = fabric {
+        for a in &fab.jvm_args {
+            cmd.push(sub(a));
+        }
+    }
     cmd.push(main_class.to_string());
     cmd.extend(game_args);
+    if let Some(fab) = fabric {
+        for a in &fab.game_args {
+            cmd.push(sub(a));
+        }
+    }
     Ok(cmd)
 }
