@@ -1,0 +1,19 @@
+name: Build AGsLauncher.exe
+
+on: [workflow_dispatch, push]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release exe
+        run: cargo build --release
+      - name: Rename executable
+        run: copy target\release\ags_launcher.exe AGsLauncher.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AGsLauncher-exe
+          path: AGsLauncher.exe
