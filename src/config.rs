@@ -48,6 +48,12 @@ pub struct LauncherConfig {
     pub ram: u32,
     pub java: String,
     pub auto_java: bool,
+    pub use_fabric: bool,
+    pub max_fps_jvm: bool,
+    pub install_fps_mods: bool,
+    pub bg_mode: String,
+    pub bg_path: String,
+    pub bg_dim: f32,
 }
 
 impl Default for LauncherConfig {
@@ -63,6 +69,12 @@ impl Default for LauncherConfig {
             ram: 2048,
             java: String::new(),
             auto_java: true,
+            use_fabric: false,
+            max_fps_jvm: true,
+            install_fps_mods: true,
+            bg_mode: "animated".to_string(),
+            bg_path: String::new(),
+            bg_dim: 0.45,
         }
     }
 }
