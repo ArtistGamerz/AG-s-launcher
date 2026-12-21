@@ -1,4 +1,14 @@
-use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
+use eframe::egui::{self, Color32, ColorImage, Pos2, Rect, Stroke, TextureHandle, TextureOptions, Vec2};
+use image::AnimationDecoder;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 struct Particle {
     x: f32,
@@ -11,6 +21,11 @@ struct Particle {
 
 pub struct ClientBackground {
     particles: Vec<Particle>,
+    loaded_key: String,
+    frames: Vec<(TextureHandle, f32)>,
+    frame_idx: usize,
+    frame_timer: f32,
+    pub last_error: Option<String>,
 }
 
 impl ClientBackground {
@@ -33,7 +48,156 @@ impl ClientBackground {
                 alpha: 65 + ((i * 19) % 110) as u8,
             });
         }
-        Self { particles }
+        Self {
+            particles,
+            loaded_key: String::new(),
+            frames: Vec::new(),
+            frame_idx: 0,
+            frame_timer: 0.0,
+            last_error: None,
+        }
+    }
+
+    pub fn ensure_media(&mut self, ctx: &egui::Context, mode: &str, path_str: &str) {
+        if mode == "animated" || path_str.trim().is_empty() {
+            if !self.loaded_key.is_empty() {
+                self.frames.clear();
+                self.loaded_key.clear();
+                self.last_error = None;
+            }
+            return;
+        }
+        let key = format!("{mode}::{path_str}");
+        if self.loaded_key == key {
+            return;
+        }
+        self.loaded_key = key;
+        self.frames.clear();
+        self.frame_idx = 0;
+        self.frame_timer = 0.0;
+        self.last_error = None;
+
+        let path = Path::new(path_str);
+        if !path.exists() {
+            self.last_error = Some(format!("Background file not found: {path_str}"));
+            return;
+        }
+
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+
+        if ext == "gif" {
+            match fs::File::open(path) {
+                Ok(file) => match image::codecs::gif::GifDecoder::new(std::io::BufReader::new(file)) {
+                    Ok(dec) => {
+                        let mut count = 0usize;
+                        for frame in dec.into_frames().flatten() {
+                            let delay = frame.delay().numer_denom_ms();
+                            let secs = (delay.0 as f32 / delay.1.max(1) as f32) / 1000.0;
+                            let rgba = frame.into_buffer();
+                            let size = [rgba.width() as usize, rgba.height() as usize];
+                            let ci = ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+                            let tex = ctx.load_texture(
+                                format!("bg_gif_{count}"),
+                                ci,
+                                TextureOptions::LINEAR,
+                            );
+                            self.frames.push((tex, secs.max(0.02)));
+                            count += 1;
+                            if count >= 180 {
+                                break;
+                            }
+                        }
+                        if self.frames.is_empty() {
+                            self.last_error = Some("GIF had no readable frames.".to_string());
+                        }
+                    }
+                    Err(e) => self.last_error = Some(format!("GIF decode error: {e}")),
+                },
+                Err(e) => self.last_error = Some(format!("Failed opening GIF: {e}")),
+            }
+            return;
+        }
+
+        if matches!(ext.as_str(), "mp4" | "webm" | "mov" | "mkv" | "avi") {
+            match extract_video_frames(path) {
+                Ok(frame_paths) => {
+                    for (i, fp) in frame_paths.iter().enumerate() {
+                        if let Ok(img) = image::open(fp) {
+                            let rgba = img.to_rgba8();
+                            let size = [rgba.width() as usize, rgba.height() as usize];
+                            let ci = ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+                            let tex = ctx.load_texture(
+                                format!("bg_vid_{i}"),
+                                ci,
+                                TextureOptions::LINEAR,
+                            );
+                            self.frames.push((tex, 1.0 / 24.0));
+                        }
+                    }
+                    if self.frames.is_empty() {
+                        self.last_error = Some("Could not decode extracted video frames.".to_string());
+                    }
+                }
+                Err(e) => self.last_error = Some(e),
+            }
+            return;
+        }
+
+        // Static image (png, jpg, jpeg, webp, etc.)
+        match image::open(path) {
+            Ok(img) => {
+                let rgba = img.to_rgba8();
+                let size = [rgba.width() as usize, rgba.height() as usize];
+                let ci = ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+                let tex = ctx.load_texture("bg_wallpaper", ci, TextureOptions::LINEAR);
+                self.frames.push((tex, 1.0));
+            }
+            Err(e) => self.last_error = Some(format!("Image load error: {e}")),
+        }
+    }
+
+    pub fn paint_with_mode(
+        &mut self,
+        ctx: &egui::Context,
+        painter: &egui::Painter,
+        rect: Rect,
+        time: f64,
+        dt: f32,
+        mode: &str,
+        path_str: &str,
+        dim: f32,
+    ) {
+        self.ensure_media(ctx, mode, path_str);
+        if mode != "animated" && !self.frames.is_empty() {
+            if self.frames.len() > 1 {
+                self.frame_timer += dt.clamp(0.0, 0.1);
+                let delay = self.frames[self.frame_idx].1;
+                if self.frame_timer >= delay {
+                    self.frame_timer -= delay;
+                    self.frame_idx = (self.frame_idx + 1) % self.frames.len();
+                }
+            }
+            let tex = &self.frames[self.frame_idx].0;
+            let tex_size = tex.size_vec2();
+            let scale = (rect.width() / tex_size.x).max(rect.height() / tex_size.y);
+            let draw_w = tex_size.x * scale;
+            let draw_h = tex_size.y * scale;
+            let draw_rect = Rect::from_center_size(rect.center(), Vec2::new(draw_w, draw_h));
+            painter.image(
+                tex.id(),
+                draw_rect,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+            let alpha = (dim.clamp(0.0, 0.9) * 255.0) as u8;
+            painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(6, 9, 18, alpha));
+            return;
+        }
+        self.paint(painter, rect, time, dt);
     }
 
     pub fn paint(&mut self, painter: &egui::Painter, rect: Rect, time: f64, dt: f32) {
@@ -178,4 +342,43 @@ fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
         (a.g() as f32 + (b.g() as f32 - a.g() as f32) * t) as u8,
         (a.b() as f32 + (b.b() as f32 - a.b() as f32) * t) as u8,
     )
+}
+
+fn extract_video_frames(video_path: &Path) -> Result<Vec<PathBuf>, String> {
+    let cache_dir = crate::config::root_dir().join("bg_cache");
+    if cache_dir.exists() {
+        let _ = fs::remove_dir_all(&cache_dir);
+    }
+    fs::create_dir_all(&cache_dir).map_err(|e| format!("Failed creating bg_cache: {e}"))?;
+
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args([
+        "-y",
+        "-i",
+        &video_path.to_string_lossy(),
+        "-vf",
+        "fps=24,scale=1280:-1",
+        "-t",
+        "8",
+    ])
+    .arg(cache_dir.join("frame_%04d.jpg"));
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let out = cmd.output().map_err(|_| {
+        "MP4/WebM video backgrounds require 'ffmpeg' on PATH (or use an animated .gif / image wallpaper instead).".to_string()
+    })?;
+
+    if !out.status.success() {
+        return Err("ffmpeg failed to decode video background.".to_string());
+    }
+
+    let mut frames: Vec<PathBuf> = fs::read_dir(&cache_dir)
+        .map_err(|e| format!("Failed reading bg_cache: {e}"))?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("jpg"))
+        .collect();
+    frames.sort();
+    Ok(frames)
 }
