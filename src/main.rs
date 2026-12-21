@@ -3,6 +3,7 @@
 mod auth;
 mod background;
 mod config;
+mod fabric;
 mod java;
 mod launcher;
 
@@ -346,7 +347,26 @@ impl AgsApp {
                     &log,
                 )?;
 
-                let args = build_launch_args(&installed, &cfg.version, &auth, cfg.ram)?;
+                let fabric_prof = if cfg.use_fabric {
+                    let _ = tx.send(UiEvent::Status(format!("Installing Fabric for {}...", cfg.version)));
+                    let fp = fabric::install_fabric(&cfg.version, &log)?;
+                    if cfg.install_fps_mods {
+                        let _ = tx.send(UiEvent::Status("Installing FPS optimization mods...".to_string()));
+                        fabric::install_fps_mods(&cfg.version, &log)?;
+                    }
+                    Some(fp)
+                } else {
+                    None
+                };
+
+                let args = build_launch_args(
+                    &installed,
+                    &cfg.version,
+                    &auth,
+                    cfg.ram,
+                    fabric_prof.as_ref(),
+                    cfg.max_fps_jvm,
+                )?;
                 let _ = tx.send(UiEvent::Status(format!("Running Minecraft {}...", cfg.version)));
                 log(&format!(
                     "Launching {} with {}",
@@ -421,7 +441,16 @@ impl eframe::App for AgsApp {
             .frame(Frame::none())
             .show(ctx, |ui| {
                 let rect = ui.max_rect();
-                self.bg.paint(ui.painter(), rect, time, dt);
+                self.bg.paint_with_mode(
+                    ctx,
+                    ui.painter(),
+                    rect,
+                    time,
+                    dt,
+                    &self.cfg.bg_mode,
+                    &self.cfg.bg_path,
+                    self.cfg.bg_dim,
+                );
 
                 let content_rect = rect.shrink(18.0);
                 ui.scope_builder(egui::UiBuilder::new().max_rect(content_rect), |ui| {
@@ -630,6 +659,18 @@ impl AgsApp {
                 );
             });
 
+            ui.add_space(10.0);
+
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Loader:").color(Color32::from_rgb(203, 213, 225)));
+                if ui.radio_value(&mut self.cfg.use_fabric, false, "Vanilla").changed() {
+                    let _ = save_config(&self.cfg);
+                }
+                if ui.radio_value(&mut self.cfg.use_fabric, true, "Fabric (Recommended for FPS)").changed() {
+                    let _ = save_config(&self.cfg);
+                }
+            });
+
             ui.add_space(18.0);
 
             let btn_text = if self.busy {
@@ -796,6 +837,94 @@ impl AgsApp {
                 .changed()
             {
                 let _ = save_config(&self.cfg);
+            }
+
+            ui.add_space(6.0);
+            if ui
+                .checkbox(
+                    &mut self.cfg.max_fps_jvm,
+                    "Max FPS JVM Flags (G1GC + AlwaysPreTouch + GC tuning)",
+                )
+                .changed()
+            {
+                let _ = save_config(&self.cfg);
+            }
+            if ui
+                .checkbox(
+                    &mut self.cfg.install_fps_mods,
+                    "Auto-install Fabric FPS mods (Sodium, Lithium, FerriteCore, EntityCulling)",
+                )
+                .changed()
+            {
+                let _ = save_config(&self.cfg);
+            }
+
+            ui.add_space(12.0);
+            ui.separator();
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new("BACKGROUND & WALLPAPER")
+                    .size(14.0)
+                    .strong()
+                    .color(Color32::WHITE),
+            );
+            ui.horizontal(|ui| {
+                if ui
+                    .radio_value(&mut self.cfg.bg_mode, "animated".to_string(), "Animated Client")
+                    .changed()
+                {
+                    let _ = save_config(&self.cfg);
+                }
+                if ui
+                    .radio_value(&mut self.cfg.bg_mode, "image".to_string(), "Wallpaper / GIF")
+                    .changed()
+                {
+                    let _ = save_config(&self.cfg);
+                }
+                if ui
+                    .radio_value(&mut self.cfg.bg_mode, "video".to_string(), "Video (MP4/WebM)")
+                    .changed()
+                {
+                    let _ = save_config(&self.cfg);
+                }
+            });
+
+            if self.cfg.bg_mode != "animated" {
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.cfg.bg_path)
+                            .desired_width(ui.available_width() - 95.0),
+                    );
+                    if ui.button("Browse...").clicked() {
+                        if let Some(p) = rfd::FileDialog::new()
+                            .set_title("Select wallpaper, GIF, or video")
+                            .add_filter(
+                                "Media",
+                                &["png", "jpg", "jpeg", "webp", "gif", "mp4", "webm", "mov", "mkv"],
+                            )
+                            .pick_file()
+                        {
+                            self.cfg.bg_path = p.to_string_lossy().to_string();
+                            let _ = save_config(&self.cfg);
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Background Dim:");
+                    if ui
+                        .add(egui::Slider::new(&mut self.cfg.bg_dim, 0.0..=0.85))
+                        .changed()
+                    {
+                        let _ = save_config(&self.cfg);
+                    }
+                });
+                if let Some(err) = &self.bg.last_error {
+                    ui.label(
+                        RichText::new(err)
+                            .size(11.5)
+                            .color(Color32::from_rgb(248, 113, 113)),
+                    );
+                }
             }
 
             ui.add_space(10.0);
