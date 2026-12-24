@@ -1,0 +1,29 @@
+name: Build AGsLauncher.exe
+
+on: [workflow_dispatch, push]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release exe
+        run: cargo build --release
+      - name: Rename executable
+        run: copy target\release\ags_launcher.exe AGsLauncher.exe
+      - name: Build Setup.exe with Inno Setup
+        run: |
+          if (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe") {
+            & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss
+          } else {
+            choco install innosetup -y
+            & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AGsLauncher-exe
+          path: |
+            AGsLauncher.exe
+            AGsLauncher-Setup.exe
