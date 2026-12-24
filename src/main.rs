@@ -835,16 +835,16 @@ impl AgsApp {
     fn render_instances_tab(&mut self, ui: &mut egui::Ui) {
         glass_card().show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.label(
-                RichText::new("INSTANCES & PROFILES")
-                    .size(18.0)
-                    .strong()
-                    .color(Color32::WHITE),
-            );
-            ui.add_space(8.0);
             ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Your Profiles")
+                        .size(18.0)
+                        .strong()
+                        .color(Color32::WHITE),
+                );
+                ui.add_space(12.0);
                 ui.text_edit_singleline(&mut self.new_instance_name);
-                if ui.button("+ Create Instance").clicked() {
+                if ui.button("+ Create Profile").clicked() {
                     let clean = self.new_instance_name.trim().to_string();
                     if !clean.is_empty() {
                         let id = clean
@@ -873,35 +873,68 @@ impl AgsApp {
             });
 
             ui.add_space(12.0);
-            ui.separator();
-            ui.add_space(8.0);
 
             let mut to_delete: Option<usize> = None;
             let mut select_id: Option<String> = None;
             let active_id = self.cfg.active_instance.clone();
-            for (idx, inst) in self.cfg.instances.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    let is_active = inst.id == active_id;
-                    let title = if is_active {
-                        format!("● {} ({})", inst.name, inst.version)
-                    } else {
-                        format!("{} ({})", inst.name, inst.version)
-                    };
-                    ui.label(RichText::new(title).strong().color(Color32::WHITE));
-                    if !is_active && ui.small_button("Select").clicked() {
-                        select_id = Some(inst.id.clone());
-                    }
-                    if ui.small_button("Open Folder").clicked() {
-                        let dir = instance_game_dir(&inst.id);
-                        let _ = fs::create_dir_all(&dir);
-                        open_folder(&dir);
-                    }
-                    if inst.id != "default" && ui.small_button("Delete").clicked() {
-                        to_delete = Some(idx);
+            let instances = self.cfg.instances.clone();
+
+            egui::Grid::new("profiles_grid")
+                .num_columns(3)
+                .spacing([12.0, 12.0])
+                .show(ui, |ui| {
+                    for (idx, inst) in instances.iter().enumerate() {
+                        let is_active = inst.id == active_id;
+                        let card = Frame::none()
+                            .fill(Color32::from_rgba_unmultiplied(24, 24, 30, 230))
+                            .stroke(Stroke::new(
+                                1.0_f32,
+                                if is_active {
+                                    Color32::from_rgb(249, 115, 22)
+                                } else {
+                                    Color32::from_rgba_unmultiplied(255, 255, 255, 24)
+                                },
+                            ))
+                            .rounding(Rounding::same(10.0))
+                            .inner_margin(Margin::same(12.0));
+
+                        card.show(ui, |ui| {
+                            ui.set_min_width(210.0);
+                            ui.vertical(|ui| {
+                                ui.label(
+                                    RichText::new(&inst.name)
+                                        .size(14.0)
+                                        .strong()
+                                        .color(Color32::WHITE),
+                                );
+                                let loader = if inst.use_fabric { "Fabric" } else { "Vanilla" };
+                                ui.label(
+                                    RichText::new(format!("AGs Launcher + {loader} {}", inst.version))
+                                        .size(11.5)
+                                        .color(Color32::from_rgb(148, 163, 184)),
+                                );
+                                ui.add_space(8.0);
+                                ui.horizontal(|ui| {
+                                    if !is_active && ui.small_button("Select").clicked() {
+                                        select_id = Some(inst.id.clone());
+                                    }
+                                    if ui.small_button("Explore").clicked() {
+                                        let dir = instance_game_dir(&inst.id);
+                                        let _ = fs::create_dir_all(&dir);
+                                        open_folder(&dir);
+                                    }
+                                    if inst.id != "default" && ui.small_button("Delete").clicked() {
+                                        to_delete = Some(idx);
+                                    }
+                                });
+                            });
+                        });
+                        if (idx + 1) % 3 == 0 {
+                            ui.end_row();
+                        }
                     }
                 });
-                ui.add_space(4.0);
-            }
+
             if let Some(id) = select_id {
                 self.cfg.active_instance = id;
                 let _ = save_config(&self.cfg);
