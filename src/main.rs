@@ -604,50 +604,35 @@ impl eframe::App for AgsApp {
                     }
 
                     ui.horizontal_top(|ui| {
-                        let sidebar_w = 180.0;
+                        let sidebar_w = 84.0;
                         ui.allocate_ui_with_layout(
                             Vec2::new(sidebar_w, ui.available_height()),
-                            egui::Layout::top_down(egui::Align::LEFT),
+                            egui::Layout::top_down(egui::Align::Center),
                             |ui| {
                                 glass_card().show(ui, |ui| {
-                                    ui.set_min_width(sidebar_w - 24.0);
+                                    ui.set_min_width(sidebar_w - 16.0);
                                     ui.set_min_height(ui.available_height() - 16.0);
-                                    nav_button(ui, &mut self.tab, Tab::Play, "▶  Play", time);
-                                    nav_button(ui, &mut self.tab, Tab::Instances, "📦  Instances", time);
-                                    nav_button(ui, &mut self.tab, Tab::Mods, "🧩  Mods", time);
-                                    nav_button(ui, &mut self.tab, Tab::Skins, "👕  Skins & Capes", time);
-                                    nav_button(ui, &mut self.tab, Tab::Accounts, "👤  Accounts", time);
-                                    nav_button(ui, &mut self.tab, Tab::Settings, "⚙  Settings", time);
-                                    nav_button(ui, &mut self.tab, Tab::Console, "🖥  Console", time);
+                                    rail_button(ui, &mut self.tab, Tab::Play, "▶", "PLAY", time);
+                                    rail_button(ui, &mut self.tab, Tab::Instances, "⊞", "PROFILES", time);
+                                    rail_button(ui, &mut self.tab, Tab::Mods, "🧭", "EXPLORE", time);
+                                    rail_button(ui, &mut self.tab, Tab::Skins, "👕", "LOOKS", time);
+                                    rail_button(ui, &mut self.tab, Tab::Accounts, "👤", "ACCOUNT", time);
+                                    rail_button(ui, &mut self.tab, Tab::Settings, "⚙", "SETTINGS", time);
+                                    rail_button(ui, &mut self.tab, Tab::Console, "🖥", "CONSOLE", time);
 
-                                    ui.add_space(14.0);
-                                    ui.separator();
-                                    ui.add_space(8.0);
-                                    ui.label(
-                                        RichText::new("JAVA RUNTIME")
-                                            .size(10.5)
-                                            .strong()
-                                            .color(Color32::from_rgb(148, 163, 184)),
-                                    );
-                                    if let Some(j) = self.java_installs.first() {
-                                        ui.label(
-                                            RichText::new(format!("Java {} detected", j.major))
-                                                .size(12.0)
-                                                .color(Color32::from_rgb(52, 211, 153)),
-                                        );
+                                    ui.add_space(10.0);
+                                    let j_txt = if let Some(j) = self.java_installs.first() {
+                                        format!("J{}", j.major)
                                     } else if self.cfg.auto_java {
-                                        ui.label(
-                                            RichText::new("Auto-JDK Ready")
-                                                .size(12.0)
-                                                .color(Color32::from_rgb(56, 189, 248)),
-                                        );
+                                        "JDK".to_string()
                                     } else {
-                                        ui.label(
-                                            RichText::new("No JDK Found")
-                                                .size(12.0)
-                                                .color(Color32::from_rgb(248, 113, 113)),
-                                        );
-                                    }
+                                        "No JDK".to_string()
+                                    };
+                                    ui.label(
+                                        RichText::new(j_txt)
+                                            .size(10.0)
+                                            .color(Color32::from_rgb(52, 211, 153)),
+                                    );
                                 });
                             },
                         );
@@ -1503,12 +1488,19 @@ fn glass_card() -> Frame {
         .inner_margin(Margin::same(16.0))
 }
 
-fn nav_button(ui: &mut egui::Ui, current: &mut Tab, target: Tab, label: &str, time: f64) {
+fn rail_button(
+    ui: &mut egui::Ui,
+    current: &mut Tab,
+    target: Tab,
+    icon: &str,
+    label: &str,
+    time: f64,
+) {
     let active = *current == target;
     let pulse = ((time * 3.0).sin() * 0.5 + 0.5) as f32;
     let btn = egui::Button::new(
-        RichText::new(label)
-            .size(13.5)
+        RichText::new(format!("{icon}\n{label}"))
+            .size(10.5)
             .strong()
             .color(if active {
                 Color32::WHITE
@@ -1526,8 +1518,8 @@ fn nav_button(ui: &mut egui::Ui, current: &mut Tab, target: Tab, label: &str, ti
     } else {
         Stroke::NONE
     })
-    .rounding(Rounding::same(8.0))
-    .min_size(Vec2::new(ui.available_width(), 34.0));
+    .rounding(Rounding::same(10.0))
+    .min_size(Vec2::new(64.0, 50.0));
 
     if ui.add(btn).clicked() {
         *current = target;
