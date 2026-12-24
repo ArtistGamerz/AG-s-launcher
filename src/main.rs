@@ -541,12 +541,12 @@ impl eframe::App for AgsApp {
                         ui.horizontal(|ui| {
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new("AG'S LAUNCHER")
+                                    RichText::new("AGs Launcher")
                                         .size(20.0)
                                         .strong()
                                         .color(Color32::WHITE),
                                 );
-                                badge(ui, "v2.1", Color32::from_rgb(56, 189, 248));
+                                badge(ui, "v2.1", Color32::from_rgb(249, 115, 22));
                             });
 
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -665,169 +665,170 @@ impl AgsApp {
             .map(|i| (i.id.clone(), i.name.clone()))
             .collect();
 
-        glass_card().show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.label(
-                RichText::new("LAUNCH MINECRAFT")
-                    .size(20.0)
-                    .strong()
-                    .color(Color32::WHITE),
-            );
-            ui.add_space(12.0);
+        ui.horizontal_top(|ui| {
+            // Left / Center Hero Area
+            ui.vertical(|ui| {
+                ui.set_max_width(ui.available_width() - 230.0);
+                glass_card().show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.set_min_height(300.0);
 
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Instance:").color(Color32::from_rgb(203, 213, 225)));
-                let cur_name = instances_list
-                    .iter()
-                    .find(|(id, _)| *id == active_id)
-                    .map(|(_, n)| n.as_str())
-                    .unwrap_or("Default");
-                egui::ComboBox::from_id_salt("play_instance_combo")
-                    .selected_text(cur_name)
-                    .width(200.0)
-                    .show_ui(ui, |ui| {
-                        for (id, name) in &instances_list {
-                            if ui
-                                .selectable_value(&mut self.cfg.active_instance, id.clone(), name)
-                                .changed()
-                            {
-                                let _ = save_config(&self.cfg);
-                                self.refresh_installed_mods();
+                    // Center character showcase
+                    ui.add_space(28.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(40.0);
+                        let active_name = if self.cfg.mode == "premium" {
+                            if self.cfg.ms_name.is_empty() {
+                                "Not Signed In".to_string()
+                            } else {
+                                self.cfg.ms_name.clone()
                             }
-                        }
-                    });
-            });
+                        } else {
+                            self.cfg.username.clone()
+                        };
 
-            ui.add_space(8.0);
-            let mut snapshots = self.cfg.snapshots;
-            let inst = self.active_instance_mut();
-            let mut changed = false;
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new(&active_name)
+                                    .size(16.0)
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            );
+                            badge(
+                                ui,
+                                if self.cfg.mode == "premium" { "Microsoft" } else { "Offline" },
+                                Color32::from_rgb(249, 115, 22),
+                            );
+                        });
 
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Version:").color(Color32::from_rgb(203, 213, 225)));
-                egui::ComboBox::from_id_salt("mc_version_combo")
-                    .selected_text(if inst.version.is_empty() {
-                        "Loading..."
-                    } else {
-                        &inst.version
-                    })
-                    .width(200.0)
-                    .show_ui(ui, |ui| {
-                        for v in &versions {
-                            if ui.selectable_value(&mut inst.version, v.clone(), v).changed() {
-                                changed = true;
-                            }
+                        ui.add_space(40.0);
+                        if ui.button("+ Add Account").clicked() {
+                            self.tab = Tab::Accounts;
                         }
                     });
 
-                if ui.checkbox(&mut snapshots, "Snapshots").changed() {
-                    changed = true;
-                }
-            });
-            self.cfg.snapshots = snapshots;
+                    ui.add_space(90.0);
 
-            ui.add_space(8.0);
-            let inst = self.active_instance_mut();
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Memory:").color(Color32::from_rgb(203, 213, 225)));
-                if ui
-                    .add(
-                        egui::Slider::new(&mut inst.ram, 512..=16384)
-                            .step_by(256.0)
-                            .suffix(" MB"),
+                    // Bottom-left version + big orange Play button
+                    let inst = self.active_instance_mut();
+                    let mut changed = false;
+                    ui.horizontal(|ui| {
+                        egui::ComboBox::from_id_salt("mc_version_combo")
+                            .selected_text(if inst.version.is_empty() {
+                                "Loading..."
+                            } else {
+                                &inst.version
+                            })
+                            .width(170.0)
+                            .show_ui(ui, |ui| {
+                                for v in &versions {
+                                    if ui.selectable_value(&mut inst.version, v.clone(), v).changed() {
+                                        changed = true;
+                                    }
+                                }
+                            });
+                        if ui.radio_value(&mut inst.use_fabric, false, "Vanilla").changed() {
+                            changed = true;
+                        }
+                        if ui.radio_value(&mut inst.use_fabric, true, "Fabric").changed() {
+                            changed = true;
+                        }
+                    });
+                    if changed {
+                        let _ = save_config(&self.cfg);
+                    }
+
+                    ui.add_space(10.0);
+                    let pulse = ((time * 2.5).sin() * 0.5 + 0.5) as f32;
+                    let glow_g = (105.0 + 30.0 * pulse) as u8;
+                    let btn_text = if self.busy { "LAUNCHING..." } else { "▶  Play" };
+                    let btn = egui::Button::new(
+                        RichText::new(btn_text).size(16.0).strong().color(Color32::WHITE),
                     )
-                    .changed()
-                {
-                    changed = true;
-                }
+                    .fill(if self.busy {
+                        Color32::from_rgb(51, 65, 85)
+                    } else {
+                        Color32::from_rgb(249, glow_g, 22)
+                    })
+                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(251, 146, 60)))
+                    .rounding(Rounding::same(10.0))
+                    .min_size(Vec2::new(180.0, 44.0));
+
+                    ui.horizontal(|ui| {
+                        if ui.add_enabled(!self.busy, btn).clicked() {
+                            self.start_launch();
+                        }
+                        if ui.button("⚙").clicked() {
+                            self.tab = Tab::Settings;
+                        }
+                    });
+
+                    ui.add_space(10.0);
+                    let frac = if self.progress_total > 0 {
+                        self.progress_done as f32 / self.progress_total as f32
+                    } else {
+                        0.0
+                    };
+                    ui.add(
+                        egui::ProgressBar::new(frac)
+                            .desired_width(ui.available_width())
+                            .text(&self.status_text),
+                    );
+                });
             });
 
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Loader:").color(Color32::from_rgb(203, 213, 225)));
-                if ui.radio_value(&mut inst.use_fabric, false, "Vanilla").changed() {
-                    changed = true;
-                }
-                if ui
-                    .radio_value(&mut inst.use_fabric, true, "Fabric (FPS + Mods)")
-                    .changed()
-                {
-                    changed = true;
-                }
-            });
+            ui.add_space(10.0);
 
-            if changed {
-                let _ = save_config(&self.cfg);
-            }
-
-            ui.add_space(16.0);
-
-            let pulse = ((time * 2.5).sin() * 0.5 + 0.5) as f32;
-            let glow_b = (210.0 + 45.0 * pulse) as u8;
-            let btn_text = if self.busy {
-                "LAUNCHING..."
-            } else {
-                "▶  LAUNCH MINECRAFT"
-            };
-            let btn = egui::Button::new(
-                RichText::new(btn_text)
-                    .size(16.0)
-                    .strong()
-                    .color(Color32::WHITE),
-            )
-            .fill(if self.busy {
-                Color32::from_rgb(51, 65, 85)
-            } else {
-                Color32::from_rgb(37, 99, 235)
-            })
-            .stroke(Stroke::new(1.5_f32, Color32::from_rgb(56, 189, glow_b)))
-            .rounding(Rounding::same(10.0))
-            .min_size(Vec2::new(ui.available_width(), 46.0));
-
-            if ui.add_enabled(!self.busy, btn).clicked() {
-                self.start_launch();
-            }
-
-            ui.add_space(12.0);
-            let frac = if self.progress_total > 0 {
-                self.progress_done as f32 / self.progress_total as f32
-            } else {
-                0.0
-            };
-            ui.add(
-                egui::ProgressBar::new(frac)
-                    .desired_width(ui.available_width())
-                    .text(&self.status_text),
-            );
-        });
-
-        ui.add_space(12.0);
-
-        glass_card().show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("ACTIVITY")
-                        .size(11.0)
-                        .strong()
-                        .color(Color32::from_rgb(148, 163, 184)),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // Right sidebar: Quick Profile + Activity
+            ui.vertical(|ui| {
+                glass_card().show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.label(
+                        RichText::new("ACTIVE PROFILE")
+                            .size(11.0)
+                            .strong()
+                            .color(Color32::from_rgb(148, 163, 184)),
+                    );
+                    let cur_name = instances_list
+                        .iter()
+                        .find(|(id, _)| *id == active_id)
+                        .map(|(_, n)| n.as_str())
+                        .unwrap_or("Default");
+                    egui::ComboBox::from_id_salt("play_instance_combo")
+                        .selected_text(cur_name)
+                        .width(170.0)
+                        .show_ui(ui, |ui| {
+                            for (id, name) in &instances_list {
+                                if ui
+                                    .selectable_value(&mut self.cfg.active_instance, id.clone(), name)
+                                    .changed()
+                                {
+                                    let _ = save_config(&self.cfg);
+                                    self.refresh_installed_mods();
+                                }
+                            }
+                        });
+                    ui.add_space(12.0);
+                    ui.label(
+                        RichText::new("ACTIVITY")
+                            .size(11.0)
+                            .strong()
+                            .color(Color32::from_rgb(148, 163, 184)),
+                    );
+                    let start = self.logs.len().saturating_sub(5);
+                    for line in &self.logs[start..] {
+                        ui.label(
+                            RichText::new(line)
+                                .monospace()
+                                .size(10.5)
+                                .color(Color32::from_rgb(203, 213, 225)),
+                        );
+                    }
                     if ui.small_button("Open Console").clicked() {
                         self.tab = Tab::Console;
                     }
                 });
             });
-            ui.add_space(4.0);
-            let start = self.logs.len().saturating_sub(6);
-            for line in &self.logs[start..] {
-                ui.label(
-                    RichText::new(line)
-                        .monospace()
-                        .size(11.5)
-                        .color(Color32::from_rgb(203, 213, 225)),
-                );
-            }
         });
     }
 
@@ -1479,12 +1480,12 @@ impl AgsApp {
 
 fn glass_card() -> Frame {
     Frame::none()
-        .fill(Color32::from_rgba_unmultiplied(15, 23, 42, 195))
+        .fill(Color32::from_rgba_unmultiplied(18, 18, 22, 220))
         .stroke(Stroke::new(
             1.0_f32,
-            Color32::from_rgba_unmultiplied(148, 163, 184, 38),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 22),
         ))
-        .rounding(Rounding::same(14.0))
+        .rounding(Rounding::same(12.0))
         .inner_margin(Margin::same(16.0))
 }
 
@@ -1509,12 +1510,12 @@ fn rail_button(
             }),
     )
     .fill(if active {
-        Color32::from_rgba_unmultiplied(56, 189, 248, (36.0 + 18.0 * pulse) as u8)
+        Color32::from_rgba_unmultiplied(249, 115, 22, (36.0 + 18.0 * pulse) as u8)
     } else {
         Color32::TRANSPARENT
     })
     .stroke(if active {
-        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(56, 189, 248, 150))
+        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(249, 115, 22, 160))
     } else {
         Stroke::NONE
     })
