@@ -1,4 +1,4 @@
-use eframe::egui::{self, Color32, ColorImage, Pos2, Rect, Stroke, TextureHandle, TextureOptions, Vec2};
+use eframe::egui::{self, Color32, ColorImage, Pos2, Rect, TextureHandle, TextureOptions, Vec2};
 use image::AnimationDecoder;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,22 +10,68 @@ use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
+/// Colours for the animated background: (saved name, hue turn, saturation).
+pub const THEMES: [(&str, f32, f32); 9] = [
+    ("Red", 0.0, 1.0),
+    ("Orange", 24.0, 1.0),
+    ("Gold", 45.0, 1.0),
+    ("Green", 135.0, 0.9),
+    ("Cyan", 185.0, 0.9),
+    ("Blue", 220.0, 1.0),
+    ("Purple", 270.0, 0.95),
+    ("Pink", 325.0, 0.95),
+    ("Grey", 0.0, 0.0),
+];
+
+/// Turns one of the red design colours into the chosen theme's colour.
+pub fn tint(theme: &str, r: u8, g: u8, b: u8) -> Color32 {
+    let (_, turn, saturation) = THEMES
+        .iter()
+        .find(|t| t.0 == theme)
+        .copied()
+        .unwrap_or(THEMES[0]);
+    let (rf, gf, bf) = (r as f32, g as f32, b as f32);
+    let max = rf.max(gf).max(bf);
+    let chroma = max - rf.min(gf).min(bf);
+    let hue = if chroma == 0.0 {
+        0.0
+    } else if max == rf {
+        60.0 * ((gf - bf) / chroma)
+    } else if max == gf {
+        60.0 * ((bf - rf) / chroma + 2.0)
+    } else {
+        60.0 * ((rf - gf) / chroma + 4.0)
+    };
+    let hue = (hue + turn).rem_euclid(360.0);
+    let channel = |n: f32| {
+        let k = (n + hue / 60.0) % 6.0;
+        (max - chroma * saturation * k.min(4.0 - k).clamp(0.0, 1.0)).round() as u8
+    };
+    Color32::from_rgb(channel(5.0), channel(3.0), channel(1.0))
+}
+
+fn faded(color: Color32, alpha: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
+}
+
 struct Particle {
     x: f32,
     y: f32,
-    vx: f32,
-    vy: f32,
+    speed: f32,
     radius: f32,
-    alpha: u8,
 }
 
 pub struct ClientBackground {
     particles: Vec<Particle>,
+    scene: Option<(String, TextureHandle)>,
+    glow: Option<TextureHandle>,
     loaded_key: String,
     frames: Vec<(TextureHandle, f32)>,
     frame_idx: usize,
     frame_timer: f32,
     pub last_error: Option<String>,
+    /// Name of one of THEMES.
+    pub theme: String,
 }
 
 impl ClientBackground {
@@ -41,19 +87,20 @@ impl ClientBackground {
             particles.push(Particle {
                 x: next_f32(),
                 y: next_f32(),
-                vx: (next_f32() - 0.5) * 0.03,
-                vy: (next_f32() - 0.5) * 0.03 - 0.01,
-                radius: 1.4 + (i % 4) as f32 * 0.7,
-                alpha: 65 + ((i * 19) % 120) as u8,
+                speed: 0.02 + next_f32() * 0.06,
+                radius: 0.9 + (i % 4) as f32 * 0.45,
             });
         }
         Self {
             particles,
+            scene: None,
+            glow: None,
             loaded_key: String::new(),
             frames: Vec::new(),
             frame_idx: 0,
             frame_timer: 0.0,
             last_error: None,
+            theme: THEMES[0].0.to_string(),
         }
     }
 
@@ -199,134 +246,151 @@ impl ClientBackground {
     }
 
     pub fn paint(&mut self, painter: &egui::Painter, rect: Rect, time: f64, dt: f32) {
-        let top_col = Color32::from_rgb(22, 6, 8);
-        let mid_col = Color32::from_rgb(44, 10, 15);
-        let bot_col = Color32::from_rgb(18, 5, 7);
-
-        let steps = 16;
-        for i in 0..steps {
-            let t0 = i as f32 / steps as f32;
-            let t1 = (i + 1) as f32 / steps as f32;
-            let band = Rect::from_min_max(
-                Pos2::new(rect.left(), rect.top() + rect.height() * t0),
-                Pos2::new(rect.right(), rect.top() + rect.height() * t1 + 1.0),
-            );
-            let c = if t0 < 0.5 {
-                lerp_color(top_col, mid_col, t0 * 2.0)
-            } else {
-                lerp_color(mid_col, bot_col, (t0 - 0.5) * 2.0)
-            };
-            painter.rect_filled(band, 0.0, c);
+        let ctx = painter.ctx().clone();
+        if self.scene.as_ref().map_or(true, |(theme, _)| *theme != self.theme) {
+            let art = scene_image(&self.theme);
+            let texture = ctx.load_texture("bg_scene", art, TextureOptions::LINEAR);
+            self.scene = Some((self.theme.clone(), texture));
         }
+        let glow = self
+            .glow
+            .get_or_insert_with(|| ctx.load_texture("bg_glow", glow_image(), TextureOptions::LINEAR))
+            .id();
+        let Some((_, scene)) = &self.scene else { return };
 
         let t = time as f32;
-        let orb1 = Pos2::new(
-            rect.left() + rect.width() * (0.22 + 0.08 * (t * 0.28).sin()),
-            rect.top() + rect.height() * (0.28 + 0.07 * (t * 0.22).cos()),
-        );
-        let orb2 = Pos2::new(
-            rect.left() + rect.width() * (0.78 + 0.07 * (t * 0.24).cos()),
-            rect.top() + rect.height() * (0.70 + 0.08 * (t * 0.31).sin()),
-        );
-        let orb3 = Pos2::new(
-            rect.left() + rect.width() * (0.55 + 0.10 * (t * 0.17).sin()),
-            rect.top() + rect.height() * (0.18 + 0.05 * (t * 0.29).cos()),
-        );
+        let whole = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+        // A slow camera drift, always zoomed enough to cover the window.
+        let zoom = 1.04 + 0.02 * (t * 0.07).sin();
+        let scale = (rect.width() / ART_W).max(rect.height() / ART_H) * zoom;
+        let size = Vec2::new(ART_W, ART_H) * scale;
+        let spare = size - rect.size();
+        let drift = Vec2::new(spare.x * 0.3 * (t * 0.05).sin(), spare.y * 0.3 * (t * 0.04).cos());
+        let art = Rect::from_center_size(rect.center() + drift, size);
+        painter.image(scene.id(), art, whole, Color32::WHITE);
 
-        paint_glow(painter, orb1, rect.width() * 0.34, Color32::from_rgb(239, 68, 68), 12);
-        paint_glow(painter, orb2, rect.width() * 0.38, Color32::from_rgb(153, 27, 27), 14);
-        paint_glow(painter, orb3, rect.width() * 0.26, Color32::from_rgb(220, 38, 38), 10);
-
-        let grid_col = Color32::from_rgba_unmultiplied(252, 165, 165, 14);
-        let spacing = 48.0;
-        let offset_x = (t * 8.0) % spacing;
-        let mut x = rect.left() - spacing + offset_x;
-        while x < rect.right() {
-            painter.line_segment(
-                [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
-                Stroke::new(1.0_f32, grid_col),
+        // Everything below is placed using pixel positions in the artwork.
+        let at = |x: f32, y: f32| art.min + Vec2::new(x, y) * scale;
+        let theme = self.theme.as_str();
+        // Zero alpha makes a colour add light instead of covering the art.
+        let light = |x: f32, y: f32, w: f32, h: f32, color: Color32, strength: f32| {
+            let k = strength.clamp(0.0, 1.0);
+            let c = Color32::from_rgba_premultiplied(
+                (color.r() as f32 * k) as u8,
+                (color.g() as f32 * k) as u8,
+                (color.b() as f32 * k) as u8,
+                0,
             );
-            x += spacing;
+            let spot = Rect::from_center_size(at(x, y), Vec2::new(w, h) * scale);
+            painter.image(glow, spot, whole, c);
+        };
+        let accent = tint(theme, 255, 40, 40);
+        let moonlight = Color32::from_rgb(190, 195, 230);
+
+        // Moon, beam, lanterns and castle windows.
+        light(914.0, 229.0, 340.0, 340.0, moonlight, 0.22 + 0.08 * (t * 0.8).sin());
+        light(1321.0, 80.0, 70.0, 330.0, accent, 0.45 + 0.30 * (t * 2.1).sin());
+        for (n, (x, y, size)) in [
+            (216.0, 603.0, 170.0),
+            (1298.0, 662.0, 110.0),
+            (1317.0, 272.0, 100.0),
+            (1490.0, 322.0, 80.0),
+            (1283.0, 420.0, 210.0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let n = n as f32;
+            let flicker = (t * 7.3 + n * 2.0).sin() * (t * 3.1 + n).sin();
+            light(x, y, size, size, accent, 0.30 + 0.16 * flicker);
         }
-        let mut y = rect.top();
-        while y < rect.bottom() {
-            painter.line_segment(
-                [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
-                Stroke::new(1.0_f32, grid_col),
+
+        // Stars.
+        for n in 0..36 {
+            let n = n as f32;
+            let x = 520.0 + (n * 263.0) % 760.0;
+            let y = 12.0 + (n * 97.0) % 180.0;
+            let blink = (t * (0.9 + (n % 5.0) * 0.3) + n * 1.7).sin().max(0.0);
+            light(x, y, 11.0, 11.0, Color32::WHITE, blink * blink);
+        }
+
+        // Fog rolling through the valley.
+        let mist = tint(theme, 150, 112, 130);
+        for n in 0..11 {
+            let n = n as f32;
+            let speed = 9.0 + (n % 4.0) * 5.0;
+            let x = (n * 197.0 + t * speed).rem_euclid(ART_W + 600.0) - 300.0;
+            let y = 560.0 + (n * 53.0) % 190.0 + 8.0 * (t * 0.3 + n).sin();
+            light(x, y, 520.0, 120.0, mist, 0.16);
+        }
+
+        // Ripples on the river.
+        for n in 0..22 {
+            let n = n as f32;
+            let y = 805.0 + (n * 29.0) % 130.0;
+            let x = 940.0 + (n * 71.0) % 190.0 + 18.0 * (t * 0.7 + n).sin();
+            let shine = (t * 1.6 + n * 2.3).sin().max(0.0);
+            light(x, y, 90.0, 9.0, accent, shine * 0.8);
+        }
+
+        // Embers rising past the camera.
+        let step = dt.clamp(0.0, 0.05);
+        for (n, p) in self.particles.iter_mut().enumerate() {
+            p.y -= p.speed * step;
+            if p.y < -0.05 {
+                p.y = 1.05;
+            }
+            let sway = 0.012 * (t * 1.3 + n as f32).sin();
+            let x = rect.left() + (p.x + sway) * rect.width();
+            let pos = Pos2::new(x, rect.top() + p.y * rect.height());
+            // Brightest near the bottom, gone by the top.
+            let fade = p.y.clamp(0.0, 1.0);
+            painter.circle_filled(pos, p.radius * 3.0, faded(accent, (40.0 * fade) as u8));
+            painter.rect_filled(
+                Rect::from_center_size(pos, Vec2::splat(p.radius * 1.6)),
+                0.0,
+                faded(tint(theme, 255, 120, 100), (230.0 * fade) as u8),
             );
-            y += spacing;
         }
+    }
+}
 
-        let clamped_dt = dt.clamp(0.0, 0.05);
-        for p in &mut self.particles {
-            p.x = (p.x + p.vx * clamped_dt).rem_euclid(1.0);
-            p.y = (p.y + p.vy * clamped_dt).rem_euclid(1.0);
-        }
+const ART_W: f32 = 1672.0;
+const ART_H: f32 = 941.0;
 
-        let positions: Vec<(Pos2, u8, f32)> = self
-            .particles
-            .iter()
-            .map(|p| {
-                (
-                    Pos2::new(
-                        rect.left() + p.x * rect.width(),
-                        rect.top() + p.y * rect.height(),
-                    ),
-                    p.alpha,
-                    p.radius,
-                )
-            })
-            .collect();
-
-        let max_dist = 115.0;
-        for i in 0..positions.len() {
-            for j in (i + 1)..positions.len() {
-                let d = positions[i].0.distance(positions[j].0);
-                if d < max_dist {
-                    let strength = ((1.0 - d / max_dist) * 44.0) as u8;
-                    painter.line_segment(
-                        [positions[i].0, positions[j].0],
-                        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(252, 125, 125, strength)),
-                    );
-                }
+/// The built-in artwork, with its reds turned into the theme colour. The
+/// moon, clouds and fog have little colour, so they stay as painted.
+fn scene_image(theme: &str) -> ColorImage {
+    let mut art = image::load_from_memory(include_bytes!("../assets/scene.jpg"))
+        .expect("the built-in artwork is a valid JPEG")
+        .to_rgba8();
+    if theme != THEMES[0].0 {
+        for p in art.pixels_mut() {
+            let [r, g, b, _] = p.0;
+            let max = r.max(g).max(b);
+            if max - r.min(g).min(b) > 24 && max == r {
+                let c = tint(theme, r, g, b);
+                p.0 = [c.r(), c.g(), c.b(), 255];
             }
         }
+    }
+    ColorImage::from_rgba_unmultiplied([art.width() as usize, art.height() as usize], art.as_raw())
+}
 
-        for (pos, alpha, radius) in positions {
-            painter.circle_filled(
-                pos,
-                radius * 2.2,
-                Color32::from_rgba_unmultiplied(248, 56, 56, alpha / 4),
-            );
-            painter.circle_filled(
-                pos,
-                radius,
-                Color32::from_rgba_unmultiplied(254, 226, 226, alpha),
-            );
+/// A soft round spot, used for every light and patch of fog.
+fn glow_image() -> ColorImage {
+    const N: usize = 64;
+    let mut pixels = Vec::with_capacity(N * N);
+    for y in 0..N {
+        for x in 0..N {
+            let dx = (x as f32 + 0.5) / N as f32 * 2.0 - 1.0;
+            let dy = (y as f32 + 0.5) / N as f32 * 2.0 - 1.0;
+            let near = (1.0 - (dx * dx + dy * dy).sqrt()).max(0.0);
+            let v = (near * near * 255.0) as u8;
+            pixels.push(Color32::from_rgba_premultiplied(v, v, v, v));
         }
     }
-}
-
-fn paint_glow(painter: &egui::Painter, center: Pos2, radius: f32, color: Color32, max_alpha: u8) {
-    let rings = 8;
-    for i in (1..=rings).rev() {
-        let frac = i as f32 / rings as f32;
-        let alpha = ((1.0 - frac * 0.85) * max_alpha as f32) as u8;
-        painter.circle_filled(
-            center,
-            radius * frac,
-            Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha),
-        );
-    }
-}
-
-fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
-    let t = t.clamp(0.0, 1.0);
-    Color32::from_rgb(
-        (a.r() as f32 + (b.r() as f32 - a.r() as f32) * t) as u8,
-        (a.g() as f32 + (b.g() as f32 - a.g() as f32) * t) as u8,
-        (a.b() as f32 + (b.b() as f32 - a.b() as f32) * t) as u8,
-    )
+    ColorImage { size: [N, N], pixels }
 }
 
 fn extract_video_frames(video_path: &Path) -> Result<Vec<PathBuf>, String> {
