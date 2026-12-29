@@ -5,10 +5,11 @@ use std::sync::atomic::Ordering;
 use std::thread;
 
 use eframe::egui::{
-    self, Align, Align2, Color32, FontId, Frame, Layout, Margin, RichText, Rounding,
+    self, Align, Align2, Color32, FontId, Frame, Layout, Margin, RichText, Rounding, Sense,
     Stroke, Vec2,
 };
 
+use crate::background::{tint, THEMES};
 use crate::config::{instance_game_dir, save_config, InstanceProfile};
 use crate::mods::{
     has_iris, install_iris, install_modrinth, remember_icon, remembered_icon, search_modrinth, Kind,
@@ -52,7 +53,7 @@ pub fn configure_style(ctx: &egui::Context) {
 
 fn panel() -> Frame {
     Frame::none()
-        .fill(Color32::from_rgba_unmultiplied(21, 12, 14, 225))
+        .fill(Color32::from_rgba_unmultiplied(16, 9, 12, 208))
         .stroke(Stroke::new(1.0_f32, Color32::from_white_alpha(18)))
         .rounding(Rounding::same(14.0))
         .inner_margin(Margin::same(18.0))
@@ -129,6 +130,7 @@ impl eframe::App for AgsApp {
             .frame(Frame::none())
             .show(ctx, |ui| {
                 let rect = ui.max_rect();
+                self.bg.theme.clone_from(&self.cfg.bg_color);
                 self.bg.paint_with_mode(
                     ctx,
                     ui.painter(),
@@ -381,22 +383,23 @@ impl AgsApp {
         let instances = self.cfg.instances.clone();
         let hero_height = (ui.available_height() - 150.0).max(230.0);
 
-        panel().show(ui, |ui| {
+        // No box here, so the artwork stays visible behind the Play button.
+        Frame::none().inner_margin(Margin::same(18.0)).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.set_min_height(hero_height - 36.0);
             ui.vertical_centered(|ui| {
-                ui.add_space(((hero_height - 260.0) / 2.0).max(0.0));
-                ui.label(RichText::new("AG's LAUNCHER").size(13.0).strong().color(ACCENT));
+                // Sits below the moon in the artwork.
+                ui.add_space((hero_height - 270.0).max(0.0) * 0.85);
+                ui.label(RichText::new("AG's LAUNCHER").size(13.0).strong().color(ACCENT_HOT));
                 ui.label(RichText::new(&inst.name).size(34.0).strong().color(Color32::WHITE));
-                muted(
-                    ui,
-                    format!(
-                        "Minecraft {}  |  {}  |  {} MB RAM",
-                        inst.version,
-                        loader_name(&inst),
-                        inst.ram
-                    ),
+                // Brighter than usual, because it sits directly on the artwork.
+                let details = format!(
+                    "Minecraft {}  |  {}  |  {} MB RAM",
+                    inst.version,
+                    loader_name(&inst),
+                    inst.ram
                 );
+                ui.label(RichText::new(details).size(13.0).color(Color32::from_gray(225)));
                 ui.add_space(18.0);
                 self.play_button(ui, &inst.id, Vec2::new(280.0, 58.0));
                 ui.add_space(6.0);
@@ -413,7 +416,7 @@ impl AgsApp {
                             .text(&self.status_text),
                     );
                 } else {
-                    muted(ui, self.status_text.clone());
+                    ui.label(RichText::new(&self.status_text).size(12.0).color(Color32::from_gray(225)));
                 }
             });
         });
@@ -1094,7 +1097,23 @@ impl AgsApp {
                             .changed();
                     }
                 });
-                if self.cfg.bg_mode != "animated" {
+                if self.cfg.bg_mode == "animated" {
+                    ui.horizontal(|ui| {
+                        ui.label("Colour");
+                        for (name, ..) in THEMES {
+                            let (rect, spot) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+                            let spot = spot.on_hover_text(name);
+                            ui.painter().circle_filled(rect.center(), 11.0, tint(name, 220, 38, 38));
+                            if self.cfg.bg_color == name {
+                                ui.painter().circle_stroke(rect.center(), 14.0, Stroke::new(2.0_f32, Color32::WHITE));
+                            }
+                            if spot.clicked() {
+                                self.cfg.bg_color = name.to_string();
+                                changed = true;
+                            }
+                        }
+                    });
+                } else {
                     ui.horizontal(|ui| {
                         changed |= ui.text_edit_singleline(&mut self.cfg.bg_path).changed();
                         if ui.button("Browse...").clicked() {
